@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tournée">
+<meta name="theme-color" content="#0b1f3a">
+<title>Tournée</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#0b1f3a;--mut:#5b6b82;--acc:#ff7a1a;--line:#dde3ec;--ok:#1a9b5a}
+@media(prefers-color-scheme:dark){:root{--bg:#07142a;--card:#0f2547;--ink:#eef3fb;--mut:#9db0cb;--line:#1d3860}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",system-ui,sans-serif;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+header{background:#0b1f3a;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px}
+header h1{margin:0;font-size:20px;letter-spacing:.2px}header h1 span{color:var(--acc)}
+#stats{font-size:14px;opacity:.9;margin-top:2px}
+#map{height:36vh;min-height:230px;background:#cfd8e6}
+main{padding:12px;max-width:680px;margin:auto}
+section,details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 8px}
+button,.big,select,input,textarea{font:inherit;color:inherit}
+button,.big{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:12px;min-height:48px;cursor:pointer;text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.big{flex:1;background:#0b1f3a;color:#fff;border-color:#0b1f3a;font-weight:600}
+.big.ok{background:var(--ok);border-color:var(--ok)}
+.go{width:100%;background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;margin:8px 0}
+input,textarea,select{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg);margin:4px 0}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.row.sm button{flex:1;min-height:42px;font-size:14px;padding:8px}
+#sug button{display:block;width:100%;text-align:left;justify-content:flex-start;margin:4px 0;font-size:15px}
+#msg{min-height:20px;font-size:14px;color:var(--mut);margin:0 0 8px}#msg.err{color:#d33;font-weight:600}
+ol{list-style:none;margin:0;padding:0}
+li{display:flex;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
+li div{flex:1;min-width:0}li small{display:block;color:var(--mut)}li em{color:#d98200;font-style:normal;font-size:13px}
+li.nxt{background:rgba(255,122,26,.12);border-radius:8px}li:not(.todo) b{text-decoration:line-through;opacity:.6}
+.n,.pin{min-width:28px;height:28px;border-radius:50%;background:#0b1f3a;color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;border:2px solid #fff}
+li.done .n{background:var(--ok)}
+.x button{min-height:40px;padding:6px 10px}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+a.lk{color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>Tour<span>née</span></h1><div id="stats"></div></header>
+<div id="map"></div>
+<main>
+<p id="msg"></p>
+<section id="now" hidden></section>
+<details id="add" open>
+<summary><b>Ajouter des adresses</b></summary>
+<input id="q" placeholder="Tape une adresse…" autocomplete="off">
+<div id="sug"></div>
+<textarea id="list" rows="4" placeholder="Ou colle une liste : une adresse par ligne"></textarea>
+<button class="big" id="addList" style="width:100%">Ajouter la liste</button>
+</details>
+<section>
+<div class="opts">
+<label>Optimiser pour<select id="mode"><option value="balanced">Temps et distance</option><option value="time">Temps de trajet</option><option value="dist">Distance</option></select></label>
+<label>Navigation<select id="nav"><option value="gmaps">Google Maps</option><option value="waze">Waze</option><option value="apple">Apple Plans</option></select></label>
+</div>
+<button class="go" id="opt">Optimiser (ou recalculer le reste)</button>
+<p style="font-size:13px;color:var(--mut);margin:0">La position de départ est ta position actuelle si tu l'autorises, sinon la première adresse. Les livraisons déjà faites ne bougent pas.</p>
+</section>
+<section><ol id="steps"></ol></section>
+<section>
+<div class="row"><button id="exp">Sauvegarder</button><label class="big" style="background:var(--card);color:var(--ink);border-color:var(--line);font-weight:400">Restaurer<input id="imp" type="file" accept="application/json" hidden></label><button id="clr">Nouvelle tournée</button></div>
+<p><a class="lk" href="#">© OpenStreetMap · Géoplateforme IGN · OSRM (serveur public, usage raisonnable)</a></p>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),KEY='tournee-v1',GK='geo-v1';
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])||d}catch(e){return d}};
+let S=load(KEY,{stops:[],nav:'gmaps',mode:'balanced',line:null}),G=load(GK,{});
+const save=()=>{try{localStorage[KEY]=JSON.stringify(S)}catch(e){}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const msg=(t,err)=>{$('#msg').textContent=t;$('#msg').className=err?'err':''};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const GEO='https://data.geopf.fr/geocodage/search?limit=5&q=',OSRM='https://router.project-osrm.org/';
+const fmtD=m=>m>=1000?(m/1000).toFixed(1)+' km':Math.round(m)+' m';
+const fmtT=s=>{const m=Math.round(s/60);return m>=60?Math.floor(m/60)+' h '+String(m%60).padStart(2,'0'):m+' min'};
+const hhmm=d=>d.toTimeString().slice(0,5);
+async function jget(u){const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+
+async function geocode(q,all){
+  const k=q.trim().toLowerCase();
+  if(!all&&G[k])return G[k];
+  const j=await jget(GEO+encodeURIComponent(q));
+  const out=(j.features||[]).map(f=>({label:f.properties.label,lon:f.geometry.coordinates[0],lat:f.geometry.coordinates[1],score:f.properties.score}));
+  if(all)return out;
+  if(!out.length)throw new Error('introuvable');
+  G[k]=out[0];try{localStorage[GK]=JSON.stringify(G)}catch(e){}
+  return out[0];
+}
+function addStop(g){
+  if(S.stops.some(s=>s.label===g.label)){msg('Adresse déjà dans la tournée : '+g.label,1);return false}
+  S.stops.push({id:Math.random(),label:g.label,lat:g.lat,lon:g.lon,status:'todo',note:'',warn:g.score<0.6});
+  return true;
+}
+
+/* Optimisation : plus proche voisin puis 2-opt, départ fixe, trajet ouvert */
+function solve(C){
+  const n=C.length,r=[0],u=new Set();
+  for(let i=1;i<n;i++)u.add(i);
+  while(u.size){let b=-1,bv=Infinity;const l=r[r.length-1];for(const j of u)if(C[l][j]<bv){bv=C[l][j];b=j}r.push(b);u.delete(b)}
+  const cost=p=>{let c=0;for(let i=1;i<p.length;i++)c+=C[p[i-1]][p[i]];return c};
+  let best=cost(r),imp=true,it=0;
+  while(imp&&it++<40){
+    imp=false;
+    for(let i=1;i<n-1;i++)for(let j=i+1;j<n;j++){
+      const p=r.slice(0,i).concat(r.slice(i,j+1).reverse(),r.slice(j+1)),c=cost(p);
+      if(c<best-1e-9){best=c;for(let k=0;k<n;k++)r[k]=p[k];imp=true}
+    }
+  }
+  return r;
+}
+const here=()=>new Promise(res=>{
+  if(!navigator.geolocation)return res(null);
+  navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lon:p.coords.longitude}),()=>res(null),{timeout:6000,maximumAge:60000});
+});
+async function optimize(){
+  const todo=S.stops.filter(s=>s.status==='todo'),done=S.stops.filter(s=>s.status!=='todo');
+  if(!todo.length)return msg('Aucune adresse à optimiser.',1);
+  if(todo.length>90)return msg('Version 1 : 90 adresses maximum par calcul.',1);
+  msg('Calcul en cours…');$('#opt').disabled=true;
+  try{
+    const st=await here()||(done.length?done[done.length-1]:null);
+    const pts=st?[st,...todo]:[...todo];
+    let order=pts.map((_,i)=>i);
+    if(pts.length>2){
+      const m=await jget(OSRM+'table/v1/driving/'+pts.map(p=>p.lon+','+p.lat).join(';')+'?annotations=duration,distance');
+      if(m.code!=='Ok')throw new Error(m.message||m.code);
+      const mx=a=>Math.max(1,...a.flat().filter(x=>x!=null)),md=mx(m.durations),mk=mx(m.distances),w=S.mode;
+      const C=m.durations.map((row,i)=>row.map((d,j)=>{
+        const k=m.distances[i][j];
+        if(d==null||k==null)return 1e9;
+        return w==='time'?d:w==='dist'?k:d/md+k/mk;
+      }));
+      order=solve(C);
+      await sleep(1100);
+    }
+    const ordered=order.filter(i=>st?i>0:true).map(i=>pts[i]);
+    S.stops=[...done,...ordered];
+    const wp=st?[st,...ordered]:ordered;
+    S.line=null;
+    if(wp.length>1){
+      const r=await jget(OSRM+'route/v1/driving/'+wp.map(p=>p.lon+','+p.lat).join(';')+'?overview=full&geometries=geojson');
+      if(r.code!=='Ok')throw new Error(r.message||r.code);
+      const L=r.routes[0].legs;
+      ordered.forEach((s,i)=>{const l=L[st?i:i-1];s.leg=l?{d:l.distance,t:l.duration}:null});
+      S.line=r.routes[0].geometry.coordinates;
+    }
+    save();render(1);msg('Tournée optimisée (méthode heuristique : très bon trajet, optimum non garanti).');
+  }catch(e){
+    msg('Calcul impossible : '+e.message+'. Vérifie ta connexion ; le serveur public d\'itinéraires peut être saturé, réessaie dans un instant.',1);
+  }
+  $('#opt').disabled=false;
+}
+
+/* Carte et affichage */
+const COL={todo:'#0b1f3a',done:'#1a9b5a',absent:'#e0a000',refuse:'#d33',incorrect:'#d33',postponed:'#7b61ff',other:'#888'};
+const LAB={done:'Livré',absent:'Absent',refuse:'Refusé',incorrect:'Adresse incorrecte',postponed:'Reporté',other:'Autre problème'};
+const map=L.map('map').setView([46.6,2.4],5),grp=L.layerGroup().addTo(map);let line=null;
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+const navUrl=s=>S.nav==='waze'?`https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`:S.nav==='apple'?`https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d`:`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving`;
+
+function render(fit){
+  const T=S.stops,todo=T.filter(s=>s.status==='todo'),nxt=todo[0];
+  const rem=todo.reduce((a,s)=>a+(s.leg?s.leg.t:0),0),dist=todo.reduce((a,s)=>a+(s.leg?s.leg.d:0),0);
+  $('#stats').textContent=T.length?`${T.length-todo.length}/${T.length} livrées`+(dist?` · ${fmtD(dist)} · ${fmtT(rem)} · fin vers ${hhmm(new Date(Date.now()+rem*1000))}`:''):'Aucune adresse';
+  $('#add').open=!T.length;
+  $('#mode').value=S.mode;$('#nav').value=S.nav;
+  const now=$('#now');now.hidden=!T.length;
+  now.innerHTML=nxt?`<h2>Étape ${T.indexOf(nxt)+1} : ${esc(nxt.label)}</h2><input id="note" placeholder="Note (facultatif)"><div class="row"><a class="big" href="${navUrl(nxt)}">Naviguer</a><button class="big ok" data-s="done">Livré</button></div><div class="row sm">${['absent','refuse','incorrect','postponed','other'].map(k=>`<button data-s="${k}">${LAB[k]}</button>`).join('')}</div>`:(T.length?'<h2>Tournée terminée</h2>':'');
+  $('#steps').innerHTML=T.map((s,i)=>`<li class="${s.status}${s===nxt?' nxt':''}" data-i="${i}"><span class="n">${i+1}</span><div><b>${esc(s.label)}</b>${s.warn?' <em>à vérifier</em>':''}<small>${[s.leg?fmtD(s.leg.d)+' · '+fmtT(s.leg.t):'',s.status!=='todo'?LAB[s.status]+(s.time?' à '+s.time:''):'',s.note?esc(s.note):''].filter(Boolean).join(' · ')}</small></div><span class="x">${s.status!=='todo'?'<button data-a="undo" title="Revenir en arrière">↩</button>':''}<button data-a="del" title="Supprimer">✕</button></span></li>`).join('');
+  grp.clearLayers();if(line){line.remove();line=null}
+  T.forEach((s,i)=>L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:`<div class="pin" style="background:${COL[s.status]}">${i+1}</div>`,iconSize:[28,28]})}).addTo(grp));
+  if(S.line&&todo.length)line=L.polyline(S.line.map(c=>[c[1],c[0]]),{color:'#ff7a1a',weight:5,opacity:.9}).addTo(map);
+  if(fit&&T.length)map.fitBounds(T.map(s=>[s.lat,s.lon]),{padding:[30,30],maxZoom:16});
+}
+
+/* Événements */
+$('#now').onclick=e=>{
+  const k=e.target.dataset.s;if(!k)return;
+  const s=S.stops.find(x=>x.status==='todo');if(!s)return;
+  s.status=k;s.note=($('#note')||{value:''}).value.trim();s.time=hhmm(new Date());
+  save();render();
+};
+$('#steps').onclick=e=>{
+  const li=e.target.closest('li');if(!li)return;
+  const i=+li.dataset.i,s=S.stops[i],a=e.target.dataset.a;
+  if(a==='del')S.stops.splice(i,1);
+  else if(a==='undo'){s.status='todo';s.time=''}
+  else{map.setView([s.lat,s.lon],16);return}
+  save();render();
+};
+let tm;
+$('#q').oninput=e=>{
+  clearTimeout(tm);const v=e.target.value.trim();
+  if(v.length<3){$('#sug').innerHTML='';return}
+  tm=setTimeout(async()=>{
+    try{
+      const r=await geocode(v,1);$('#sug').innerHTML='';
+      r.forEach(g=>{const b=document.createElement('button');b.textContent=g.label;
+        b.onclick=()=>{if(addStop(g)){msg('Adresse ajoutée.')}$('#q').value='';$('#sug').innerHTML='';save();render(1)};
+        $('#sug').append(b)});
+      if(!r.length)msg('Adresse introuvable : vérifie le numéro, la rue et la ville.',1);
+    }catch(x){msg('Recherche impossible (connexion ?).',1)}
+  },300);
+};
+$('#addList').onclick=async()=>{
+  const lines=$('#list').value.split('\n').map(l=>l.trim()).filter(Boolean),bad=[];
+  if(!lines.length)return msg('Colle au moins une adresse.',1);
+  for(let i=0;i<lines.length;i++){
+    msg(`Recherche ${i+1}/${lines.length}…`);
+    try{addStop(await geocode(lines[i]))}catch(e){bad.push(lines[i])}
+    await sleep(120);
+  }
+  $('#list').value=bad.join('\n');save();render(1);
+  msg(bad.length?`${bad.length} adresse(s) non reconnue(s) : corrige-les dans la zone puis relance.`:'Adresses ajoutées. Appuie sur Optimiser.',bad.length>0);
+};
+$('#opt').onclick=optimize;
+$('#mode').onchange=e=>{S.mode=e.target.value;save()};
+$('#nav').onchange=e=>{S.nav=e.target.value;save();render()};
+$('#clr').onclick=()=>{if(confirm('Effacer la tournée en cours ?')){S.stops=[];S.line=null;save();render()}};
+$('#exp').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
+  a.download='tournee-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+};
+$('#imp').onchange=async e=>{
+  try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d.stops))throw 0;S=d;save();render(1);msg('Tournée restaurée.')}
+  catch(x){msg('Fichier de sauvegarde invalide.',1)}
+};
+render(1);
+</script>
+</body>
+</html>
